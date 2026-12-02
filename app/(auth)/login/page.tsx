@@ -43,7 +43,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="login-page">
+    <main className="login-page" suppressHydrationWarning>
       <section className="login-art" aria-label="GDG on Campus brand panel">
         <div className="brand-lockup login-brand">
           <div className="brand-mark">
