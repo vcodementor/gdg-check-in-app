@@ -13,16 +13,23 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   async function handleLogin() {
+    const normalizedEmail = email.trim();
+
+    if (!normalizedEmail || !password) {
+      setError("Enter both email and password.");
+      return;
+    }
+
     setLoading(true);
     setError("");
     const supabase = createClient();
     const { data, error: signInError } = await supabase.auth.signInWithPassword({
-      email,
+      email: normalizedEmail,
       password,
     });
 
-    if (signInError) {
-      setError(signInError.message);
+    if (signInError || !data.session || !data.user) {
+      setError(signInError?.message ?? "Login failed. Check your email and password.");
       setLoading(false);
       return;
     }
@@ -36,13 +43,12 @@ export default function LoginPage() {
 
     if (staffError || !staff) {
       await supabase.auth.signOut();
-      setError("This account is not an active staff member.");
+      setError(staffError?.message ?? "This account is not an active staff member.");
       setLoading(false);
       return;
     }
 
-    router.refresh();
-    router.push(staff.role === "desk" ? "/desk" : staff.role === "scanner" ? "/scan" : "/dashboard");
+    router.replace(staff.role === "desk" ? "/desk" : staff.role === "scanner" ? "/scan" : "/dashboard");
   }
 
   return (
@@ -114,6 +120,9 @@ export default function LoginPage() {
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") void handleLogin();
+                }}
                 placeholder="••••••••"
                 aria-label="Password"
               />
@@ -122,7 +131,7 @@ export default function LoginPage() {
           {error ? (
             <p style={{ color: "#EA4335", fontSize: 13, fontWeight: 700 }}>{error}</p>
           ) : null}
-          <button className="login-button" onClick={handleLogin} disabled={loading}>
+          <button className="login-button" onClick={handleLogin} disabled={loading || !email.trim() || !password}>
             {loading ? "Signing in…" : "Log in"} <ArrowRight size={19} />
           </button>
           <p className="login-help">

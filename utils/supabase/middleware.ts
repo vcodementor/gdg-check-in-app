@@ -28,7 +28,6 @@ export async function updateSession(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-
   const publicPaths = ["/login", "/auth/callback"];
   const pathname = request.nextUrl.pathname;
 
@@ -52,20 +51,28 @@ export async function updateSession(request: NextRequest) {
       .eq("active", true)
       .maybeSingle();
 
-    if (
-      !staff &&
-      !publicPaths.some(
-        (path) => pathname === path || pathname.startsWith(`${path}/`),
-      )
-    ) {
-      const url = request.nextUrl.clone();
-      url.pathname = "/login";
-      url.searchParams.set("error", "not_staff");
-      return NextResponse.redirect(url);
-    }
-
-    if (staff) {
+    if (!staff) {
+      if (pathname !== "/login") {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.searchParams.set("error", "not_staff");
+        return NextResponse.redirect(url);
+      }
+    } else {
       const role = staff.role;
+
+      if (pathname === "/login") {
+        const url = request.nextUrl.clone();
+        url.pathname =
+          role === "scanner"
+            ? "/scan"
+            : role === "desk"
+            ? "/desk"
+            : "/dashboard";
+        url.search = "";
+        return NextResponse.redirect(url);
+      }
+
       const allowed =
         role === "admin"
           ? ["/dashboard", "/import", "/staff", "/reports", "/desks", "/desk", "/scan"]
@@ -90,6 +97,5 @@ export async function updateSession(request: NextRequest) {
     }
   }
 
-  await supabase.auth.getUser();
   return supabaseResponse;
 }
