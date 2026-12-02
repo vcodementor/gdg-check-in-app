@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Flashlight, FlipHorizontal2, Search, CheckCircle2 } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { createClient } from "@/utils/supabase/client";
@@ -17,7 +17,7 @@ export default function ScanPage() {
   const cameraIndexRef = useRef(0);
   const lastScanRef = useRef("");
 
-  async function handleDecoded(rawValue: string) {
+  const handleDecoded = useCallback(async (rawValue: string) => {
     if (!rawValue || rawValue === lastScanRef.current) return;
     lastScanRef.current = rawValue;
 
@@ -57,9 +57,9 @@ export default function ScanPage() {
     setScannedName(attendee.name);
     setScannedTicket(attendee.ticket_id);
     setConfirmed(true);
-  }
+  }, []);
 
-  async function startCamera() {
+  const startCamera = useCallback(async () => {
     setCameraError("");
     try {
       const { Html5Qrcode } = await import("html5-qrcode");
@@ -85,14 +85,17 @@ export default function ScanPage() {
       setCameraStatus("Camera stopped");
       setCameraError(error instanceof Error ? error.message : "Unable to access the camera.");
     }
-  }
+  }, [handleDecoded]);
 
   useEffect(() => {
-    startCamera();
+    const timer = window.setTimeout(() => {
+      void startCamera();
+    }, 0);
     return () => {
+      window.clearTimeout(timer);
       scannerRef.current?.stop().catch(() => undefined);
     };
-  }, []);
+  }, [startCamera]);
 
   async function flipCamera() {
     if (camerasRef.current.length < 2) {

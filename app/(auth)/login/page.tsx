@@ -7,7 +7,6 @@ import { createClient } from "@/utils/supabase/client";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [role, setRole] = useState("Organizer");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -28,18 +27,22 @@ export default function LoginPage() {
       return;
     }
 
-    const { data: staff } = await supabase
+    const { data: staff, error: staffError } = await supabase
       .from("staff")
       .select("role")
       .eq("user_id", data.user.id)
       .eq("active", true)
-      .single();
+      .maybeSingle();
 
-    const staffRole =
-      staff?.role ??
-      (role === "Desk staff" ? "desk" : role === "Scanner" ? "scanner" : "admin");
+    if (staffError || !staff) {
+      await supabase.auth.signOut();
+      setError("This account is not an active staff member.");
+      setLoading(false);
+      return;
+    }
+
     router.refresh();
-    router.push(staffRole === "desk" ? "/desk" : staffRole === "scanner" ? "/scan" : "/dashboard");
+    router.push(staff.role === "desk" ? "/desk" : staff.role === "scanner" ? "/scan" : "/dashboard");
   }
 
   return (
@@ -90,26 +93,16 @@ export default function LoginPage() {
             Welcome back<span>.</span>
           </h1>
           <p className="subtitle">Sign in to manage the check-in experience.</p>
-          <div className="role-tabs" aria-label="Choose role">
-            {["Organizer", "Scanner", "Desk staff"].map((item) => (
-              <button
-                key={item}
-                onClick={() => setRole(item)}
-                className={role === item ? "active" : ""}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
           <label>
-            Email or staff PIN
+            Email
             <div className="input-wrap">
               <Mail size={18} />
               <input
+                type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="staff@gdgcampus.org"
-                aria-label="Email or staff PIN"
+                aria-label="Staff email"
               />
             </div>
           </label>
