@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, LockKeyhole, Mail } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
@@ -11,6 +11,15 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const queryError = new URLSearchParams(window.location.search).get("error");
+    if (queryError === "not_staff") {
+      setError("This account is authenticated but no active staff profile is linked. Ask an admin to add it.");
+    } else if (queryError === "auth") {
+      setError("Authentication failed. Try signing in again.");
+    }
+  }, []);
 
   async function handleLogin() {
     const normalizedEmail = email.trim();
@@ -36,19 +45,46 @@ export default function LoginPage() {
 
     const { data: staff, error: staffError } = await supabase
       .from("staff")
-      .select("role")
+      .select("role_id")
       .eq("user_id", data.user.id)
       .eq("active", true)
       .maybeSingle();
 
-    if (staffError || !staff) {
-      await supabase.auth.signOut();
-      setError(staffError?.message ?? "This account is not an active staff member.");
+    if (staffError) {
+      const missingTable = staffError.code === "PGRST205";
+      setError(missingTable
+        ? "Database setup is incomplete: public.staff was not found. Run both Supabase migrations, then refresh."
+        : `Could not load staff profile: ${staffError.message}`);
       setLoading(false);
+      await supabase.auth.signOut();
       return;
     }
 
-    router.replace(staff.role === "desk" ? "/desk" : staff.role === "scanner" ? "/scan" : "/dashboard");
+    if (!staff) {
+      setError("This account exists, but no active staff profile is linked to it. Ask an admin to add it.");
+      setLoading(false);
+      await supabase.auth.signOut();
+      return;
+    }
+
+    let staffRole = "";
+    if (staff?.role_id) {
+      const { data: role } = await supabase
+        .from("roles")
+        .select("name")
+        .eq("role_id", staff.role_id)
+        .maybeSingle();
+      staffRole = role?.name ?? "";
+    }
+
+    if (!staffRole) {
+      setError("Your staff account does not have a valid role. Ask an admin to assign one.");
+      setLoading(false);
+      await supabase.auth.signOut();
+      return;
+    }
+
+    router.replace(staffRole === "desk" ? "/desk" : staffRole === "scanner" ? "/scan" : "/dashboard");
   }
 
   return (

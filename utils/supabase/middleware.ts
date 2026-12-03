@@ -46,7 +46,7 @@ export async function updateSession(request: NextRequest) {
   if (user) {
     const { data: staff } = await supabase
       .from("staff")
-      .select("role, active")
+      .select("role_id, active")
       .eq("user_id", user.id)
       .eq("active", true)
       .maybeSingle();
@@ -59,39 +59,49 @@ export async function updateSession(request: NextRequest) {
         return NextResponse.redirect(url);
       }
     } else {
-      const role = staff.role;
+      const { data: role } = await supabase
+        .from("roles")
+        .select("name")
+        .eq("role_id", staff.role_id)
+        .maybeSingle();
+      const roleName = role?.name ?? "";
 
       if (pathname === "/login") {
         const url = request.nextUrl.clone();
         url.pathname =
-          role === "scanner"
+          roleName === "scanner"
             ? "/scan"
-            : role === "desk"
+            : roleName === "desk"
             ? "/desk"
-            : "/dashboard";
+            : roleName === "admin"
+            ? "/dashboard"
+            : "/login";
         url.search = "";
-        return NextResponse.redirect(url);
+        if (url.pathname !== "/login") return NextResponse.redirect(url);
       }
 
       const allowed =
-        role === "admin"
-          ? ["/dashboard", "/import", "/staff", "/reports", "/desks", "/desk", "/scan"]
-          : role === "scanner"
+        roleName === "admin"
+          ? ["/dashboard", "/import", "/staff", "/roles", "/reports", "/desks", "/desk", "/scan"]
+          : roleName === "scanner"
           ? ["/scan"]
-          : ["/desk"];
+          : roleName === "desk"
+          ? ["/desk"]
+          : [];
 
       if (
-        !allowed.some(
-          (path) => pathname === path || pathname.startsWith(`${path}/`),
-        )
+        pathname !== "/login" &&
+        !allowed.some((path) => pathname === path || pathname.startsWith(`${path}/`))
       ) {
         const url = request.nextUrl.clone();
         url.pathname =
-          role === "scanner"
+          roleName === "scanner"
             ? "/scan"
-            : role === "desk"
+            : roleName === "desk"
             ? "/desk"
-            : "/dashboard";
+            : roleName === "admin"
+            ? "/dashboard"
+            : "/login";
         return NextResponse.redirect(url);
       }
     }
