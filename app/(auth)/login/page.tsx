@@ -147,7 +147,7 @@ export default function LoginPage() {
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="staff@gdgcloudtoronto.com"
+                placeholder="please enter your email"
                 aria-label="Staff email"
               />
             </div>
