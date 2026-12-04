@@ -62,14 +62,21 @@ export async function POST(request: Request) {
   const name = String(body.name ?? "").trim();
   const email = String(body.email ?? "").trim().toLowerCase();
   const password = String(body.password ?? "");
-  const role = String(body.role ?? "");
+  const role = String(body.role ?? "").trim().toLowerCase();
   const deskId = body.desk_id ? Number(body.desk_id) : null;
 
   if (!name || !email || !password) return NextResponse.json({ error: "Name, email and password are required" }, { status: 400 });
+  if (!role || !["admin", "staff"].includes(role)) {
+    return NextResponse.json({ error: "Role must be admin or staff" }, { status: 400 });
+  }
   const roleLookup = await createServerClient();
   const { data: roleRow } = await roleLookup.from("roles").select("role_id,name").eq("name", role).eq("active", true).maybeSingle();
   if (!roleRow) return NextResponse.json({ error: "Invalid role" }, { status: 400 });
-  if (role === "desk" && !deskId) return NextResponse.json({ error: "Desk staff requires a desk" }, { status: 400 });
+  if (role === "staff" && !deskId) return NextResponse.json({ error: "Staff requires a desk" }, { status: 400 });
+  if (deskId) {
+    const { data: desk } = await roleLookup.from("desks").select("desk_id").eq("desk_id", deskId).eq("active", true).maybeSingle();
+    if (!desk) return NextResponse.json({ error: "Invalid desk" }, { status: 400 });
+  }
   if (password.length < 8) return NextResponse.json({ error: "Password must be at least 8 characters" }, { status: 400 });
 
   try {
@@ -83,7 +90,7 @@ export async function POST(request: Request) {
       name,
       email,
       role_id: roleRow.role_id,
-      desk_id: role === "desk" ? deskId : null,
+      desk_id: role === "staff" ? deskId : null,
       active: true,
     });
     if (profileError) {
@@ -100,27 +107,66 @@ export async function PUT(request: Request) {
   if (!(await requireAdmin())) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   const body = await request.json();
   const userId = String(body.user_id ?? "");
-  const role = String(body.role ?? "");
-  const deskId = body.desk_id ? Number(body.desk_id) : null;
+  const role = String(body.role ?? "").trim().toLowerCase();
+  const hasDeskId = Object.prototype.hasOwnProperty.call(body, "desk_id");
+  const deskId = hasDeskId && body.desk_id ? Number(body.desk_id) : null;
   const active = typeof body.active === "boolean" ? body.active : undefined;
 
   if (!userId) return NextResponse.json({ error: "Staff ID is required" }, { status: 400 });
-  if (role && !["admin", "scanner", "desk"].includes(role)) {
-    // Custom roles are validated by the roles table below.
+  if (role && !["admin", "staff"].includes(role)) {
+    return NextResponse.json({ error: "Role must be admin or staff" }, { status: 400 });
   }
-  if (role === "desk" && !deskId) return NextResponse.json({ error: "Desk staff requires a desk" }, { status: 400 });
 
   try {
     const supabase = await createServerClient();
+    const { data: currentMember } = await supabase
+      .from("staff")
+      .select("role_id,desk_id")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (!currentMember) return NextResponse.json({ error: "Staff member not found" }, { status: 404 });
+
+    const { data: currentRole } = await supabase
+      .from("roles")
+      .select("name")
+      .eq("role_id", currentMember.role_id)
+      .maybeSingle();
+
+    const effectiveRole = role || currentRole?.name || "";
+
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
     if (body.name) updates.name = String(body.name).trim();
+
+    if (hasDeskId) {
+      if (body.desk_id === null) {
+        if (effectiveRole === "staff") {
+          return NextResponse.json({ error: "Staff requires a desk" }, { status: 400 });
+        }
+        updates.desk_id = null;
+      } else {
+        const { data: desk } = await supabase
+          .from("desks")
+          .select("desk_id")
+          .eq("desk_id", deskId)
+          .eq("active", true)
+          .maybeSingle();
+        if (!desk) return NextResponse.json({ error: "Invalid desk" }, { status: 400 });
+        updates.desk_id = desk.desk_id;
+      }
+    }
+
     if (role) {
-      const supabase = await createServerClient();
       const { data: validRole } = await supabase.from("roles").select("role_id").eq("name", role).eq("active", true).maybeSingle();
       if (!validRole) return NextResponse.json({ error: "Invalid role" }, { status: 400 });
       updates.role_id = validRole.role_id;
+      if (role === "admin") {
+        updates.desk_id = null;
+      }
+      if (role === "staff") {
+        const resultingDesk = hasDeskId ? deskId : currentMember.desk_id;
+        if (!resultingDesk) return NextResponse.json({ error: "Staff requires a desk" }, { status: 400 });
+      }
     }
-    if (role) updates.desk_id = role === "desk" ? deskId : null;
     if (active !== undefined) updates.active = active;
 
     const { error } = await supabase.from("staff").update(updates).eq("user_id", userId);

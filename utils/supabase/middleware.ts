@@ -64,15 +64,14 @@ export async function updateSession(request: NextRequest) {
         .select("name")
         .eq("role_id", staff.role_id)
         .maybeSingle();
-      const roleName = role?.name ?? "";
+      const rawRoleName = role?.name ?? "";
+      const roleName = rawRoleName === "scanner" || rawRoleName === "desk" ? "staff" : rawRoleName;
 
       if (pathname === "/login") {
         const url = request.nextUrl.clone();
         url.pathname =
-          roleName === "scanner"
+          roleName === "staff"
             ? "/scan"
-            : roleName === "desk"
-            ? "/desk"
             : roleName === "admin"
             ? "/dashboard"
             : "/login";
@@ -82,11 +81,9 @@ export async function updateSession(request: NextRequest) {
 
       const allowed =
         roleName === "admin"
-          ? ["/dashboard", "/import", "/staff", "/roles", "/reports", "/desks", "/desk", "/scan"]
-          : roleName === "scanner"
-          ? ["/scan"]
-          : roleName === "desk"
-          ? ["/desk"]
+          ? ["/dashboard", "/import", "/reports", "/desks", "/desk", "/scan", "/api"]
+          : roleName === "staff"
+          ? ["/desk", "/scan", "/api"]
           : [];
 
       if (
@@ -95,10 +92,8 @@ export async function updateSession(request: NextRequest) {
       ) {
         const url = request.nextUrl.clone();
         url.pathname =
-          roleName === "scanner"
+          roleName === "staff"
             ? "/scan"
-            : roleName === "desk"
-            ? "/desk"
             : roleName === "admin"
             ? "/dashboard"
             : "/login";

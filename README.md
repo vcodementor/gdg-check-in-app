@@ -1,6 +1,6 @@
 # GDG Check-in App
 
-A GDG on Campus web check-in application built with Next.js, Supabase, and Tailwind CSS.
+A GDG on Cloude Toronto web check-in application built with Next.js, Supabase, and Tailwind CSS.
 
 ## Supabase setup
 

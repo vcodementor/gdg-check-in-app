@@ -1,23 +1,25 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "GDG Check-in",
-  description: "GDG on Campus event check-in app",
+  description: "GDG Cloud Toronto event check-in app",
 };
 
-const removeExtensionAttributesScript = `
+const preHydrationCleanupScript = `
 (() => {
-  const remove = () => {
-    document.querySelectorAll('[bis_skin_checked]').forEach((element) => {
-      element.removeAttribute('bis_skin_checked');
+  const clean = () => {
+    document.querySelectorAll('[bis_skin_checked]').forEach((el) => {
+      el.removeAttribute('bis_skin_checked');
     });
   };
 
-  remove();
-  new MutationObserver(remove).observe(document.documentElement, {
+  clean();
+  new MutationObserver(clean).observe(document.documentElement, {
     subtree: true,
     attributes: true,
+    attributeFilter: ['bis_skin_checked'],
   });
 })();
 `;
@@ -26,7 +28,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: removeExtensionAttributesScript }} />
+        <Script
+          id="pre-hydration-cleanup"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{ __html: preHydrationCleanupScript }}
+        />
       </head>
       <body suppressHydrationWarning>{children}</body>
     </html>

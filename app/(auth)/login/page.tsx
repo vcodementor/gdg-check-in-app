@@ -22,6 +22,8 @@ export default function LoginPage() {
   }, []);
 
   async function handleLogin() {
+    if (loading) return;
+
     const normalizedEmail = email.trim();
 
     if (!normalizedEmail || !password) {
@@ -74,7 +76,8 @@ export default function LoginPage() {
         .select("name")
         .eq("role_id", staff.role_id)
         .maybeSingle();
-      staffRole = role?.name ?? "";
+      const rawRole = role?.name ?? "";
+      staffRole = rawRole === "scanner" || rawRole === "desk" ? "staff" : rawRole;
     }
 
     if (!staffRole) {
@@ -84,12 +87,13 @@ export default function LoginPage() {
       return;
     }
 
-    router.replace(staffRole === "desk" ? "/desk" : staffRole === "scanner" ? "/scan" : "/dashboard");
+    router.replace(staffRole === "admin" ? "/dashboard" : "/scan");
+    router.refresh();
   }
 
   return (
-    <main className="login-page" suppressHydrationWarning>
-      <section className="login-art" aria-label="GDG on Campus brand panel">
+    <main className="login-page">
+      <section className="login-art" aria-label="GDG on Cloud Toronto brand panel">
         <div className="brand-lockup login-brand">
           <div className="brand-mark">
             <span />
@@ -99,7 +103,7 @@ export default function LoginPage() {
           </div>
           <div>
             <strong>Google Developer Group</strong>
-            <small>on Campus · University Chapter</small>
+            <small>Cloud Toronto</small>
           </div>
         </div>
         <div className="login-illustration">
@@ -128,7 +132,7 @@ export default function LoginPage() {
               <span />
               <span />
             </div>
-            <strong>GDG on Campus</strong>
+            <strong>GDG Cloud Toronto</strong>
           </div>
           <p className="eyebrow">DevFest 2026 · Staff portal</p>
           <h1>
@@ -143,7 +147,7 @@ export default function LoginPage() {
                 type="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="staff@gdgcampus.org"
+                placeholder="staff@gdgcloudtoronto.com"
                 aria-label="Staff email"
               />
             </div>
@@ -170,11 +174,12 @@ export default function LoginPage() {
           <button className="login-button" onClick={handleLogin} disabled={loading || !email.trim() || !password}>
             {loading ? "Signing in…" : "Log in"} <ArrowRight size={19} />
           </button>
-          <p className="login-help">
-            Need help? <button>Contact an organizer</button>
-          </p>
+          <div className="login-help">
+            <span>Need help? </span>
+            <button type="button">Contact an organizer</button>
+          </div>
         </div>
-        <footer>#GDGOnCampus · Google Developer Group on Campus</footer>
+        <footer>#GDGCloudToronto · Google Developer Group Cloud Toronto </footer>
       </section>
     </main>
   );
