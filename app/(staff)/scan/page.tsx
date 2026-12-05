@@ -503,7 +503,7 @@ export default function ScanPage() {
         <strong className="scan-result-name">{selected.name}</strong>
         <small className="scan-result-meta">#{selected.ticket_id}{selected.email ? ` · ${selected.email}` : ""}</small>
         {selectedDesk ? <div className="scan-desk-callout">
-          <small>GO TO THIS DESK TO COLLECT ID &amp; SWAG</small>
+          <small>GO TO THIS DESK TO COLLECT ID & SWAG</small>
           <strong>{selectedDesk.name}</strong>
         </div> : null}
       </div> : null}

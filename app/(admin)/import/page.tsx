@@ -14,7 +14,6 @@ const fields: { key: AppField; label: string; required?: boolean }[] = [
   { key: "phone", label: "Phone" },
   { key: "company", label: "Company" },
   { key: "ticket_type", label: "Ticket Type" },
-  { key: "swag_size", label: "Swag Size" },
 ];
 
 export default function ImportPage() {

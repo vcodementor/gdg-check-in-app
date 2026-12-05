@@ -1,12 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowRight, LockKeyhole, Mail } from "lucide-react";
+import { ArrowRight, LockKeyhole, Mail, UserCheck } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -87,8 +86,10 @@ export default function LoginPage() {
       return;
     }
 
-    router.replace(staffRole === "admin" ? "/dashboard" : "/scan");
-    router.refresh();
+    setEmail("");
+    setPassword("");
+    setLoading(false);
+    window.location.assign(staffRole === "admin" ? "/dashboard" : "/scan");
   }
 
   return (
@@ -145,6 +146,7 @@ export default function LoginPage() {
               <Mail size={18} />
               <input
                 type="email"
+                autoComplete="off"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="please enter your email"
@@ -158,6 +160,7 @@ export default function LoginPage() {
               <LockKeyhole size={18} />
               <input
                 type="password"
+                autoComplete="off"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 onKeyDown={(event) => {
@@ -175,8 +178,10 @@ export default function LoginPage() {
             {loading ? "Signing in…" : "Log in"} <ArrowRight size={19} />
           </button>
           <div className="login-help">
-            <span>Need help? </span>
-            <button type="button">Contact an organizer</button>
+            <span>Attendee? </span>
+            <Link href="/self-checkin" style={{ color: "var(--blue)", fontWeight: 800, textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <UserCheck size={15} /> Go to Self Check-In
+            </Link>
           </div>
         </div>
         <footer>#GDGCloudToronto · Google Developer Group Cloud Toronto </footer>

@@ -28,7 +28,7 @@ export async function updateSession(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const publicPaths = ["/login", "/auth/callback"];
+  const publicPaths = ["/login", "/auth/callback", "/self-checkin", "/api/self-checkin"];
   const pathname = request.nextUrl.pathname;
 
   if (
