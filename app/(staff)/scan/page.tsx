@@ -508,9 +508,9 @@ export default function ScanPage() {
         </div> : null}
       </div> : null}
 
-      {lastScannedCode ? <div className="desk-mini-chip" style={{ marginBottom: 10, display: "inline-block", background: "var(--pastel-blue)" }}>
+      {/* {lastScannedCode ? <div className="desk-mini-chip" style={{ marginBottom: 10, display: "inline-block", background: "var(--pastel-blue)" }}>
         Scanned QR: <strong>{lastScannedCode}</strong>
-      </div> : null}
+      </div> : null} */}
 
       {message ? <div className="camera-error" style={{ position: "static", marginBottom: 12 }}>{message}</div> : null}
 
