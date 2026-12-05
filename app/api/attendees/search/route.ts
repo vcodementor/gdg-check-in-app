@@ -46,24 +46,31 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const q = String(searchParams.get("q") ?? "").trim();
-    const ticketParam = String(searchParams.get("ticket_id") ?? "");
+    const ticketParam = String(searchParams.get("ticket_id") ?? searchParams.get("id") ?? "");
     const ticketId = normalizeTicketId(ticketParam || q);
     const deskIdRaw = Number(searchParams.get("desk_id") ?? "");
     const deskId = Number.isFinite(deskIdRaw) && deskIdRaw > 0 ? deskIdRaw : null;
     const limitRaw = Number(searchParams.get("limit") ?? "20");
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 5000) : 20;
 
+    const selectColumns = "id,order_id,name,email,phone,ticket_type,swag_size,assigned_desk,status,id_collected,swag_collected,checked_in_at,updated_at";
+
     let query = supabase
       .from("attendees")
-      .select("ticket_id,name,email,phone,company,ticket_type,swag_size,assigned_desk,status,id_collected,swag_collected,checked_in_at,updated_at")
+      .select(selectColumns)
       .limit(limit);
 
     if (ticketParam) {
-      query = query.eq("ticket_id", ticketId).order("updated_at", { ascending: false });
+      const isNumericId = /^\d+$/.test(ticketId);
+      if (isNumericId) {
+        query = query.or(`order_id.eq.${ticketId},id.eq.${Number(ticketId)}`).order("updated_at", { ascending: false });
+      } else {
+        query = query.eq("order_id", ticketId).order("updated_at", { ascending: false });
+      }
     } else if (q) {
       const escaped = q.replace(/,/g, " ").replace(/\./g, " ");
       query = query
-        .or(`ticket_id.ilike.%${escaped}%,name.ilike.%${escaped}%,email.ilike.%${escaped}%,phone.ilike.%${escaped}%`)
+        .or(`order_id.ilike.%${escaped}%,name.ilike.%${escaped}%,email.ilike.%${escaped}%,phone.ilike.%${escaped}%`)
         .order("name", { ascending: true });
     } else if (deskId) {
       query = query
@@ -97,20 +104,25 @@ export async function GET(request: Request) {
     // Persist first-time desk assignment for records that were in DB without assigned_desk.
     const missingAssignments = attendees
       .filter((attendee) => attendee.assigned_desk)
-      .filter((attendee) => !(data ?? []).find((row) => row.ticket_id === attendee.ticket_id)?.assigned_desk)
-      .map((attendee) => ({ ticket_id: attendee.ticket_id, assigned_desk: attendee.assigned_desk, updated_at: new Date().toISOString() }));
+      .filter((attendee) => !(data ?? []).find((row) => row.id === attendee.id)?.assigned_desk)
+      .map((attendee) => ({ id: attendee.id, assigned_desk: attendee.assigned_desk, updated_at: new Date().toISOString() }));
 
     if (missingAssignments.length) {
       await supabase
         .from("attendees")
-        .upsert(missingAssignments, { onConflict: "ticket_id", ignoreDuplicates: false });
+        .upsert(missingAssignments, { onConflict: "id", ignoreDuplicates: false });
     }
 
     const filtered = deskId
       ? attendees.filter((attendee) => attendee.assigned_desk === deskId)
       : attendees;
 
-    return NextResponse.json({ attendees: filtered });
+    const normalized = filtered.map((attendee) => ({
+      ...attendee,
+      ticket_id: attendee.order_id ?? String(attendee.id),
+    }));
+
+    return NextResponse.json({ attendees: normalized });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Search failed" },

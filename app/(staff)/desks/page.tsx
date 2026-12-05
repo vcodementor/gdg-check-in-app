@@ -7,10 +7,11 @@ import { createClient } from "@/utils/supabase/client";
 
 type Desk = { desk_id: number; name: string };
 type Attendee = {
+  id: number;
+  order_id: string | null;
   ticket_id: string;
   name: string;
   email: string | null;
-  company: string | null;
   ticket_type: string | null;
   swag_size: string | null;
   assigned_desk: number | null;
@@ -62,7 +63,7 @@ export default function DeskPage() {
     setAttendees(onTheWay);
     setSelected((current) => {
       if (!current) return null;
-      return onTheWay.some((attendee) => attendee.ticket_id === current.ticket_id) ? current : null;
+      return onTheWay.some((attendee) => attendee.id === current.id) ? current : null;
     });
   }, []);
 
@@ -135,12 +136,12 @@ export default function DeskPage() {
       update.completed_at = null;
     }
 
-    const { error } = await supabase.from("attendees").update(update).eq("ticket_id", selected.ticket_id);
+    const { error } = await supabase.from("attendees").update(update).eq("id", selected.id);
     if (error) { setMessage(error.message); setSaving(false); return; }
 
     const { data: { user } } = await supabase.auth.getUser();
     await supabase.from("activity_log").insert({
-      ticket_id: selected.ticket_id,
+      ticket_id: selected.order_id ?? String(selected.id),
       staff_id: user?.id ?? null,
       action: nextId && nextSwag ? "completed" : field,
       details: { id_collected: nextId, swag_collected: nextSwag, desk_id: selectedDeskId },
@@ -148,7 +149,7 @@ export default function DeskPage() {
 
     const updated = { ...selected, [field]: value, status: String(update.status ?? selected.status), completed_at: update.completed_at as string | null ?? selected.completed_at };
     setSelected(updated);
-    setAttendees((current) => current.map((attendee) => attendee.ticket_id === updated.ticket_id ? updated : attendee));
+    setAttendees((current) => current.map((attendee) => attendee.id === updated.id ? updated : attendee));
     setMessage(nextId && nextSwag ? "Collected — attendee marked complete." : "Collection updated.");
     setSaving(false);
   }
@@ -235,11 +236,11 @@ export default function DeskPage() {
               <div className="panel-head" style={{ padding: "14px 16px 0" }}><h2>Desk attendees</h2><small>{attendees.length} records</small></div>
               <div className="desk-cards-wrap">
                 {attendees.map((attendee) => {
-                  const isSelected = selected?.ticket_id === attendee.ticket_id;
+                  const isSelected = selected?.id === attendee.id;
                   const initials = attendee.name.trim().split(/\s+/).map((p) => p[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
                   return (
                     <article
-                      key={attendee.ticket_id}
+                      key={attendee.id}
                       className={`desk-attendee-card ${isSelected ? "selected" : ""}`}
                     >
                       <div className="desk-attendee-top">

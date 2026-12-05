@@ -35,11 +35,10 @@ export async function POST(request: Request) {
     const resolveColumn = (field: string) => {
       if (!mapping) return undefined;
       const aliases: Record<string, string[]> = {
-        ticket_id: ["ticket_id", "order_id"],
+        attendee_id: ["id", "attendee_id", "ticket_id", "order_id"],
         name: ["name"],
         email: ["email", "email_id"],
         phone: ["phone"],
-        company: ["company"],
         ticket_type: ["ticket_type"],
         swag_size: ["swag_size"],
       };
@@ -50,7 +49,7 @@ export async function POST(request: Request) {
       return undefined;
     };
 
-    const mappedTicketColumn = resolveColumn("ticket_id");
+    const mappedTicketColumn = resolveColumn("attendee_id");
     const mappedNameColumn = resolveColumn("name");
 
     if (!rows.length || !mappedTicketColumn || !mappedNameColumn) {
@@ -79,19 +78,26 @@ export async function POST(request: Request) {
     const unique = new Map<string, Record<string, unknown>>();
     const errors: string[] = [];
     rows.forEach((row, index) => {
-      const ticketId = value(row, "ticket_id")?.trim();
+      const ticketId = value(row, "attendee_id")?.trim();
       const name = value(row, "name")?.trim();
       if (!ticketId) { errors.push(`Row ${index + 2}: missing ticket ID`); return; }
       if (!name) { errors.push(`Row ${index + 2}: missing name`); return; }
-      if (unique.has(ticketId)) return;
+      const parsedId = Number(ticketId);
+      if (!Number.isInteger(parsedId) || parsedId <= 0) {
+        errors.push(`Row ${index + 2}: ticket/order ID must be a positive number for attendee ID`);
+        return;
+      }
+
+      const attendeeKey = String(parsedId);
+      if (unique.has(attendeeKey)) return;
 
       const desk = matchDeskByName(name, deskList);
-      unique.set(ticketId, {
-        ticket_id: ticketId,
+      unique.set(attendeeKey, {
+        id: parsedId,
+        order_id: ticketId,
         name,
         email: value(row, "email"),
         phone: value(row, "phone"),
-        company: value(row, "company"),
         ticket_type: value(row, "ticket_type"),
         swag_size: value(row, "swag_size"),
         assigned_desk: desk?.desk_id ?? null,
@@ -104,7 +110,7 @@ export async function POST(request: Request) {
       const batch = attendees.slice(i, i + 500);
       const { error } = await supabase
         .from("attendees")
-        .upsert(batch, { onConflict: "ticket_id", ignoreDuplicates: false });
+        .upsert(batch, { onConflict: "id", ignoreDuplicates: false });
       if (error) throw error;
     }
 

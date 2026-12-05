@@ -16,10 +16,11 @@ type Desk = {
 };
 
 type Attendee = {
+  id: number;
+  order_id: string | null;
   ticket_id: string;
   name: string;
   email: string | null;
-  company: string | null;
   ticket_type: string | null;
   swag_size: string | null;
   assigned_desk: number | null;
@@ -143,11 +144,11 @@ export default function ScanPage() {
       const { error: updateError } = await supabase
         .from("attendees")
         .update(update)
-        .eq("ticket_id", attendee.ticket_id);
+        .eq("id", attendee.id);
       if (updateError) throw updateError;
 
       await supabase.from("activity_log").insert({
-        ticket_id: attendee.ticket_id,
+        ticket_id: attendee.order_id ?? String(attendee.id),
         staff_id: user?.id ?? null,
         action: "checked_in",
         details: { source, assigned_desk: desk?.name ?? null },
@@ -160,7 +161,7 @@ export default function ScanPage() {
         assigned_desk: desk?.desk_id ?? attendee.assigned_desk,
       };
       setSelected(updated);
-      setAttendees((current) => current.map((row) => row.ticket_id === attendee.ticket_id ? updated : row));
+      setAttendees((current) => current.map((row) => row.id === attendee.id ? updated : row));
       setMessage(desk ? `Check-in complete — go to Desk ${desk.desk_id} (${desk.name}).` : "Check-in complete — please use the Help Desk.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not complete check-in.");
@@ -500,10 +501,10 @@ export default function ScanPage() {
         {attendees.map((attendee) => {
           const desk = getAssignedDesk(attendee, desks);
           const initials = attendee.name.trim().split(/\s+/).map((p) => p[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
-          return <button key={attendee.ticket_id} className="attendee-row scan-attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
+          return <button key={attendee.id} className="attendee-row scan-attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <div className="dash-avatar" style={{ background: "var(--pastel-blue)", borderColor: "var(--blue)" }}>{initials}</div>
-              <div><strong>{attendee.name}</strong><small>{attendee.email ?? attendee.company ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
+              <div><strong>{attendee.name}</strong><small>{attendee.email ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
             </div>
             <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : attendee.status === "completed" ? "" : ""}`}>{attendee.status === "not_arrived" ? "Check-In" : attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status}</span>
           </button>;

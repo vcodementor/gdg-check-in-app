@@ -18,6 +18,8 @@ import { createClient } from "@/utils/supabase/client";
 
 type Desk = { desk_id: number; name: string; active: boolean };
 type Attendee = {
+  id: number;
+  order_id: string | null;
   ticket_id: string;
   name: string;
   email: string | null;
@@ -74,12 +76,16 @@ export default function DashboardPage() {
         supabase.from("desks").select("desk_id,name,active").eq("active", true).order("desk_id"),
         supabase
           .from("attendees")
-          .select("ticket_id,name,email,ticket_type,assigned_desk,status,checked_in_at,completed_at")
+          .select("id,order_id,name,email,ticket_type,assigned_desk,status,checked_in_at,completed_at")
           .order("checked_in_at", { ascending: false })
           .limit(5000),
       ]);
       setDesks((deskRows as Desk[]) ?? []);
-      setAttendees((attendeeRows as Attendee[]) ?? []);
+      const normalized = ((attendeeRows as Omit<Attendee, "ticket_id">[]) ?? []).map((attendee) => ({
+        ...attendee,
+        ticket_id: attendee.order_id ?? String(attendee.id),
+      }));
+      setAttendees(normalized);
       setUpdatedAt(new Date());
     } finally {
       setRefreshing(false);
