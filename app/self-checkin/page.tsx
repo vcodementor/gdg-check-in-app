@@ -173,7 +173,7 @@ export default function SelfCheckInPage() {
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="Enter your full email (e.g. name@gmail.com)"
+              placeholder="Enter your registered email address"
               aria-label="Registered email address"
             />
           </div>
