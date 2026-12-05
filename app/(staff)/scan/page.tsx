@@ -5,12 +5,13 @@ import { Flashlight, FlipHorizontal2, Search, CheckCircle2, UserCheck } from "lu
 import { usePathname } from "next/navigation";
 import { AppShell } from "../../../components/AppShell";
 import { createClient } from "@/utils/supabase/client";
+import { resolveDeskForAttendee } from "@/utils/deskAssignment";
 
 type Desk = {
   desk_id: number;
   name: string;
   rule_type: string;
-  rule_config: { from?: string; to?: string };
+  rule_config: unknown;
   active: boolean;
 };
 
@@ -49,21 +50,7 @@ export default function ScanPage() {
   const checkingInRef = useRef(false);
 
   const getAssignedDesk = useCallback((attendee: Attendee, deskList: Desk[]) => {
-    if (attendee.assigned_desk) {
-      const existing = deskList.find((desk) => desk.desk_id === attendee.assigned_desk);
-      if (existing) return existing;
-    }
-
-    const fallback = deskList.find((desk) => desk.rule_type === "fallback") ?? deskList[0];
-    const lastName = attendee.name.trim().split(/\s+/).pop()?.toUpperCase() ?? "";
-    const firstLetter = lastName.charAt(0);
-
-    return deskList.find((desk) => {
-      if (desk.rule_type !== "last_name") return false;
-      const from = (desk.rule_config?.from ?? "A").toUpperCase();
-      const to = (desk.rule_config?.to ?? "Z").toUpperCase();
-      return firstLetter >= from && firstLetter <= to;
-    }) ?? fallback;
+    return resolveDeskForAttendee(attendee, deskList);
   }, []);
 
   const checkIn = useCallback(async (attendee: Attendee, source: "manual" | "qr_camera") => {
@@ -106,7 +93,7 @@ export default function ScanPage() {
       };
       setSelected(updated);
       setAttendees((current) => current.map((row) => row.ticket_id === attendee.ticket_id ? updated : row));
-      setMessage(desk ? `Check-in complete — collect the bag at ${desk.name}.` : "Check-in complete — please use the Help Desk.");
+      setMessage(desk ? `Check-in complete — go to Desk ${desk.desk_id} (${desk.name}).` : "Check-in complete — please use the Help Desk.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not complete check-in.");
     } finally {
@@ -139,7 +126,7 @@ export default function ScanPage() {
     setMessage(attendee.status === "completed"
       ? "Items collected — check-in complete."
       : attendee.status === "checked_in"
-        ? desk ? `Checked in — collection desk: ${desk.name}.` : "Checked in."
+        ? desk ? `Checked in — go to Desk ${desk.desk_id} (${desk.name}).` : "Checked in."
         : "Attendee found — review details and change status if needed.");
   }, [desks, getAssignedDesk]);
 
@@ -162,11 +149,15 @@ export default function ScanPage() {
   useEffect(() => {
     const term = search.trim();
     const timer = window.setTimeout(async () => {
+      if (!term) {
+        setAttendees([]);
+        setSearching(false);
+        return;
+      }
+
       setSearching(true);
       try {
-        const query = term
-          ? `/api/attendees/search?q=${encodeURIComponent(term)}&limit=20`
-          : "/api/attendees/search?limit=8";
+        const query = `/api/attendees/search?q=${encodeURIComponent(term)}&limit=20`;
         const response = await fetch(query, { cache: "no-store" });
         if (!response.ok) {
           setAttendees([]);
@@ -398,16 +389,17 @@ export default function ScanPage() {
       </div> : null}
 
       <div className="search-box"><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or ticket ID (Enter to open)"/></div>
-      <div className="recent-title"><h3>{search ? "Search results" : "Attendees"}</h3><span className="status-pill">{searching ? "Searching" : `${attendees.length} found`}</span></div>
+      <div className="recent-title"><h3>Search results</h3><span className="status-pill">{searching ? "Searching" : `${attendees.length} found`}</span></div>
       <div className="recent-list">
         {attendees.map((attendee) => {
           const desk = getAssignedDesk(attendee, desks);
-          return <button key={attendee.ticket_id} className="attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to ${desk.name} to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
+          return <button key={attendee.ticket_id} className="attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
             <div><strong>{attendee.name}</strong><small>{attendee.email ?? attendee.company ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
             <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : attendee.status === "completed" ? "" : ""}`}>{attendee.status === "not_arrived" ? "Check-In" : attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status}</span>
           </button>;
         })}
-        {!searching && attendees.length === 0 ? <div className="attendee-row"><div><strong>No attendees found</strong><small>Try another name, email or ticket ID.</small></div></div> : null}
+        {!search.trim() ? <div className="attendee-row"><div><strong>Start typing to search</strong><small>Results will appear after you enter a name, email, or ticket ID.</small></div></div> : null}
+        {Boolean(search.trim()) && !searching && attendees.length === 0 ? <div className="attendee-row"><div><strong>No attendees found</strong><small>Try another name, email or ticket ID.</small></div></div> : null}
       </div>
     </aside>
   </div></AppShell>;

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient as createServerClient } from "@/utils/supabase/server";
+import { matchDeskByName } from "@/utils/deskAssignment";
 
 async function requireAdmin() {
   try {
@@ -64,21 +65,7 @@ export async function POST(request: Request) {
       .order("desk_id");
     if (deskError) throw deskError;
 
-    const deskList = desks ?? [];
-    const fallback = deskList.find((desk) => desk.rule_type === "fallback") ?? deskList[0];
-
-    function assignedDesk(name: string) {
-      const lastName = name.trim().split(/\s+/).pop()?.toUpperCase() ?? "";
-      const letter = lastName.charAt(0);
-      const rangeDesk = deskList.find((desk) => {
-        if (desk.rule_type !== "last_name") return false;
-        const config = desk.rule_config as { from?: string; to?: string } | null;
-        const from = (config?.from ?? "A").toUpperCase();
-        const to = (config?.to ?? "Z").toUpperCase();
-        return letter >= from && letter <= to;
-      });
-      return rangeDesk ?? fallback;
-    }
+    const deskList = (desks ?? []);
 
     const value = (row: Record<string, unknown>, field: string) => {
       const column = resolveColumn(field);
@@ -98,7 +85,7 @@ export async function POST(request: Request) {
       if (!name) { errors.push(`Row ${index + 2}: missing name`); return; }
       if (unique.has(ticketId)) return;
 
-      const desk = assignedDesk(name);
+      const desk = matchDeskByName(name, deskList);
       unique.set(ticketId, {
         ticket_id: ticketId,
         name,

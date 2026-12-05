@@ -9,7 +9,7 @@ import { createClient } from "@/utils/supabase/client";
 
 const staffLinks = [
   ["/scan", "Scanner", ScanLine],
-  ["/desk", "Desk", Building2],
+  ["/desks", "Desks", Building2],
 ] as const;
 
 const adminLinks = [
@@ -18,7 +18,6 @@ const adminLinks = [
   ["/reports", "Reports", ClipboardCheck],
   ["/scan", "Scanner", ScanLine],
   ["/desks", "Desks", Building2],
-  ["/desk", "Desk", Building2],
 ] as const;
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -31,7 +30,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     "/reports": false,
     "/scan": false,
     "/desks": false,
-    "/desk": false,
   });
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -56,12 +54,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setProfile({ name: staff.name, role: staffRoleName });
 
       if (staffRoleName === "admin") {
-        setAllowed({ "/dashboard": true, "/import": true, "/reports": true, "/scan": true, "/desks": true, "/desk": true });
+        setAllowed({ "/dashboard": true, "/import": false, "/reports": true, "/scan": true, "/desks": true});
         return;
       }
 
       if (staffRoleName === "staff") {
-        setAllowed({ "/dashboard": false, "/import": false, "/reports": false, "/scan": true, "/desks": false, "/desk": true });
+        setAllowed({ "/dashboard": false, "/import": false, "/reports": false, "/scan": true, "/desks": false});
         return;
       }
     });

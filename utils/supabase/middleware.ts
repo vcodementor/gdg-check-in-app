@@ -81,9 +81,9 @@ export async function updateSession(request: NextRequest) {
 
       const allowed =
         roleName === "admin"
-          ? ["/dashboard", "/import", "/reports", "/desks", "/desk", "/scan", "/api"]
+          ? ["/dashboard", "/import", "/reports", "/desks", "/scan", "/api"]
           : roleName === "staff"
-          ? ["/desk", "/scan", "/api"]
+          ? ["/desks", "/scan", "/api"]
           : [];
 
       if (

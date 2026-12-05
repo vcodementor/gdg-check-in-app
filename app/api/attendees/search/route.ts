@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient as createServerClient } from "@/utils/supabase/server";
+import { resolveDeskForAttendee } from "@/utils/deskAssignment";
 
 async function requireActiveStaff() {
   try {
@@ -57,10 +58,6 @@ export async function GET(request: Request) {
       .select("ticket_id,name,email,phone,company,ticket_type,swag_size,assigned_desk,status,id_collected,swag_collected,checked_in_at,updated_at")
       .limit(limit);
 
-    if (deskId) {
-      query = query.eq("assigned_desk", deskId);
-    }
-
     if (ticketParam) {
       query = query.eq("ticket_id", ticketId).order("updated_at", { ascending: false });
     } else if (q) {
@@ -76,10 +73,44 @@ export async function GET(request: Request) {
       query = query.order("updated_at", { ascending: false });
     }
 
-    const { data, error } = await query;
+    const [{ data, error }, { data: desks, error: deskError }] = await Promise.all([
+      query,
+      supabase
+        .from("desks")
+        .select("desk_id,name,rule_type,rule_config")
+        .eq("active", true)
+        .order("desk_id"),
+    ]);
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (deskError) return NextResponse.json({ error: deskError.message }, { status: 400 });
 
-    return NextResponse.json({ attendees: data ?? [] });
+    const activeDesks = desks ?? [];
+    const attendees = (data ?? []).map((attendee) => {
+      if (attendee.assigned_desk || !activeDesks.length) return attendee;
+      const resolved = resolveDeskForAttendee(attendee, activeDesks);
+      return {
+        ...attendee,
+        assigned_desk: resolved?.desk_id ?? null,
+      };
+    });
+
+    // Persist first-time desk assignment for records that were in DB without assigned_desk.
+    const missingAssignments = attendees
+      .filter((attendee) => attendee.assigned_desk)
+      .filter((attendee) => !(data ?? []).find((row) => row.ticket_id === attendee.ticket_id)?.assigned_desk)
+      .map((attendee) => ({ ticket_id: attendee.ticket_id, assigned_desk: attendee.assigned_desk, updated_at: new Date().toISOString() }));
+
+    if (missingAssignments.length) {
+      await supabase
+        .from("attendees")
+        .upsert(missingAssignments, { onConflict: "ticket_id", ignoreDuplicates: false });
+    }
+
+    const filtered = deskId
+      ? attendees.filter((attendee) => attendee.assigned_desk === deskId)
+      : attendees;
+
+    return NextResponse.json({ attendees: filtered });
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Search failed" },
