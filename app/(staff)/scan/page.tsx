@@ -182,7 +182,16 @@ export default function ScanPage() {
     }
 
     const payload = await response.json() as { attendees?: Attendee[] };
-    const attendee = payload.attendees?.[0] ?? null;
+    let attendee = payload.attendees?.[0] ?? null;
+
+    if (!attendee) {
+      // Fallback: search by query in case QR contains an Eventbrite barcode/email/partial ID.
+      const fallbackRes = await fetch(`/api/attendees/search?q=${encodeURIComponent(ticketValue)}&limit=1`, { cache: "no-store" });
+      if (fallbackRes.ok) {
+        const fallbackPayload = await fallbackRes.json() as { attendees?: Attendee[] };
+        attendee = fallbackPayload.attendees?.[0] ?? null;
+      }
+    }
 
     if (!attendee) {
       setSelected(null);
@@ -326,7 +335,13 @@ export default function ScanPage() {
         const selectedCamera = camerasRef.current[cameraIndexRef.current % camerasRef.current.length];
         await instance.start(
           selectedCamera.id,
-          { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 },
+          {
+            fps: 15,
+            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+              const size = Math.max(180, Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72));
+              return { width: size, height: size };
+            },
+          },
           (decodedText) => {
             void handleDecodedRef.current(decodedText);
           },
@@ -432,9 +447,19 @@ export default function ScanPage() {
 
   return <AppShell><div className="scan-layout">
     {!manualMode ? <section className="camera-panel">
+      <div className="scan-camera-header">
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className="dash-live-badge"><i />Live Scanner</span>
+          <small style={{ color: "#666", fontWeight: 600 }}>Point camera at Eventbrite QR</small>
+        </div>
+      </div>
       <div className="camera">
         <div id="qr-reader" ref={qrReaderRef} className="qr-reader" />
-        <div className="scan-guide"><i className="corner a"/><i className="corner b"/><i className="corner c"/><i className="corner d"/></div>
+        <div className="scan-guide">
+          {/* <span className="scan-guide-tag">QR Code</span> */}
+          <i className="corner a"/><i className="corner b"/><i className="corner c"/><i className="corner d"/>
+          <span className="scan-line" aria-hidden="true" />
+        </div>
         <div className="camera-label">{cameraStatus}</div>
         {cameraError ? <div className="camera-error">{cameraError}</div> : null}
       </div>
@@ -493,7 +518,7 @@ export default function ScanPage() {
       </button> : null}
 
       <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-        <div className="search-box" style={{ marginBottom: 0, flex: 1 }}><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or ticket ID (Enter to open)"/></div>
+        <div className="search-box" style={{ marginBottom: 0, flex: 1 }}><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or order ID (Enter to open)"/></div>
         <button className="button" type="button" onClick={clearSearchState} disabled={!search.trim() && attendees.length === 0 && !selected && !message}>Clear</button>
       </div>
       <div className="recent-title"><h3>Search results</h3><span className="status-pill">{searching ? "Searching" : `${attendees.length} found`}</span></div>

@@ -68,7 +68,7 @@ export async function GET(request: Request) {
         query = query.eq("order_id", ticketId).order("updated_at", { ascending: false });
       }
     } else if (q) {
-      const escaped = q.replace(/,/g, " ").replace(/\./g, " ");
+      const escaped = q.replace(/[,()]/g, " ").trim();
       query = query
         .or(`order_id.ilike.%${escaped}%,name.ilike.%${escaped}%,email.ilike.%${escaped}%,phone.ilike.%${escaped}%`)
         .order("name", { ascending: true });
@@ -92,23 +92,27 @@ export async function GET(request: Request) {
     if (deskError) return NextResponse.json({ error: deskError.message }, { status: 400 });
 
     const activeDesks = desks ?? [];
+    const missingAssignments: { id: number; assigned_desk: number; updated_at: string }[] = [];
+    const nowIso = new Date().toISOString();
+
     const attendees = (data ?? []).map((attendee) => {
       if (attendee.assigned_desk || !activeDesks.length) return attendee;
       const resolved = resolveDeskForAttendee(attendee, activeDesks);
+      if (resolved?.desk_id) {
+        missingAssignments.push({
+          id: attendee.id,
+          assigned_desk: resolved.desk_id,
+          updated_at: nowIso,
+        });
+      }
       return {
         ...attendee,
         assigned_desk: resolved?.desk_id ?? null,
       };
     });
 
-    // Persist first-time desk assignment for records that were in DB without assigned_desk.
-    const missingAssignments = attendees
-      .filter((attendee) => attendee.assigned_desk)
-      .filter((attendee) => !(data ?? []).find((row) => row.id === attendee.id)?.assigned_desk)
-      .map((attendee) => ({ id: attendee.id, assigned_desk: attendee.assigned_desk, updated_at: new Date().toISOString() }));
-
     if (missingAssignments.length) {
-      await supabase
+      void supabase
         .from("attendees")
         .upsert(missingAssignments, { onConflict: "id", ignoreDuplicates: false });
     }
