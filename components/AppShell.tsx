@@ -59,7 +59,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
 
       if (staffRoleName === "staff") {
-        setAllowed({ "/dashboard": false, "/import": false, "/reports": false, "/scan": true, "/desks": false});
+        setAllowed({ "/dashboard": false, "/import": false, "/reports": false, "/scan": true, "/desks": true});
         return;
       }
     });

@@ -30,6 +30,55 @@ type Attendee = {
   swag_collected: boolean;
 };
 
+type ScannerInstance = {
+  stop: () => Promise<void>;
+  clear: () => void;
+};
+
+function stopMediaTracks(stream: MediaStream | null, container: HTMLElement | null) {
+  if (stream) {
+    for (const track of stream.getTracks()) {
+      track.stop();
+    }
+  }
+
+  if (container) {
+    for (const video of Array.from(container.querySelectorAll("video"))) {
+      if (video.srcObject instanceof MediaStream) {
+        for (const track of video.srcObject.getTracks()) {
+          track.stop();
+        }
+        video.srcObject = null;
+      }
+    }
+  }
+}
+
+async function stopScannerInstance(
+  scanner: ScannerInstance | null,
+  container: HTMLElement | null,
+  stream: MediaStream | null
+) {
+  if (scanner) {
+    try {
+      await Promise.race([
+        scanner.stop(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+      ]);
+    } catch {
+      // html5-qrcode throws if stop is called while already stopped, starting, or paused.
+    }
+
+    try {
+      scanner.clear();
+    } catch {
+      // Clearing an already-cleared scanner is safe to ignore.
+    }
+  }
+
+  stopMediaTracks(stream, container);
+}
+
 export default function ScanPage() {
   const pathname = usePathname();
   const isScannerRoute = pathname === "/scan";
@@ -43,11 +92,30 @@ export default function ScanPage() {
   const [cameraStatus, setCameraStatus] = useState("Camera stopped");
   const [manualMode, setManualMode] = useState(false);
   const [message, setMessage] = useState("");
-  const scannerRef = useRef<{ stop: () => Promise<void>; clear: () => void } | null>(null);
+  const qrReaderRef = useRef<HTMLDivElement | null>(null);
+  const scannerRef = useRef<ScannerInstance | null>(null);
+  const activeContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeStreamRef = useRef<MediaStream | null>(null);
+  const cameraSessionRef = useRef(0);
+  const cameraOpQueueRef = useRef<Promise<void>>(Promise.resolve());
   const camerasRef = useRef<{ id: string; label: string }[]>([]);
   const cameraIndexRef = useRef(0);
+  const cameraInitializedRef = useRef(false);
   const lastScanRef = useRef("");
   const checkingInRef = useRef(false);
+
+  const clearSearchState = useCallback(() => {
+    setSearch("");
+    setAttendees([]);
+    setSelected(null);
+    setMessage("");
+    setSearching(false);
+  }, []);
+
+  const prepareForNextScan = useCallback(() => {
+    clearSearchState();
+    lastScanRef.current = "";
+  }, [clearSearchState]);
 
   const getAssignedDesk = useCallback((attendee: Attendee, deskList: Desk[]) => {
     return resolveDeskForAttendee(attendee, deskList);
@@ -136,6 +204,11 @@ export default function ScanPage() {
     await findById(rawValue);
   }, [findById]);
 
+  const handleDecodedRef = useRef(handleDecoded);
+  useEffect(() => {
+    handleDecodedRef.current = handleDecoded;
+  }, [handleDecoded]);
+
   useEffect(() => {
     const supabase = createClient();
     void supabase
@@ -148,9 +221,12 @@ export default function ScanPage() {
 
   useEffect(() => {
     const term = search.trim();
+    const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       if (!term) {
         setAttendees([]);
+        setSelected(null);
+        setMessage("");
         setSearching(false);
         return;
       }
@@ -158,65 +234,141 @@ export default function ScanPage() {
       setSearching(true);
       try {
         const query = `/api/attendees/search?q=${encodeURIComponent(term)}&limit=20`;
-        const response = await fetch(query, { cache: "no-store" });
+        const response = await fetch(query, { cache: "no-store", signal: controller.signal });
         if (!response.ok) {
           setAttendees([]);
           return;
         }
         const payload = await response.json() as { attendees?: Attendee[] };
+        if (search.trim() !== term) return;
         setAttendees(payload.attendees ?? []);
+      } catch (error) {
+        if ((error as Error).name !== "AbortError") {
+          setAttendees([]);
+        }
       } finally {
-        setSearching(false);
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
       }
     }, term ? 250 : 0);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [search]);
 
-  const stopScanner = useCallback(async () => {
-    const scanner = scannerRef.current;
-    scannerRef.current = null;
-    if (!scanner) return;
+  useEffect(() => {
+    prepareForNextScan();
+  }, [manualMode, prepareForNextScan]);
 
-    try {
-      await scanner.stop();
-    } catch {
-      // html5-qrcode throws if stop is called while already stopped or paused.
-    }
-
-    try {
-      scanner.clear();
-    } catch {
-      // Clearing an already-cleared scanner is safe to ignore.
-    }
+  const enqueueCameraOp = useCallback((task: () => Promise<void>) => {
+    const next = cameraOpQueueRef.current.then(task, task);
+    cameraOpQueueRef.current = next;
+    return next;
   }, []);
 
-  const startCamera = useCallback(async () => {
-    setCameraError("");
-    try {
-      const { Html5Qrcode } = await import("html5-qrcode");
-      await stopScanner();
-      const scanner = new Html5Qrcode("qr-reader");
-      scannerRef.current = scanner;
-      if (!camerasRef.current.length) camerasRef.current = await Html5Qrcode.getCameras();
-      if (!camerasRef.current.length) throw new Error("No camera found on this device.");
+  const stopScanner = useCallback(() => {
+    cameraSessionRef.current += 1;
+    // Immediately stop any active hardware tracks before async html5-qrcode teardown finishes.
+    stopMediaTracks(activeStreamRef.current, activeContainerRef.current ?? qrReaderRef.current);
 
-      const selectedCamera = camerasRef.current[cameraIndexRef.current % camerasRef.current.length];
-      await scanner.start(selectedCamera.id, { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 }, handleDecoded, () => undefined);
-      setCameraStatus("Camera active — point at a QR code");
-    } catch (error) {
-      setCameraStatus("Camera stopped");
-      setCameraError(error instanceof Error ? error.message : "Unable to access the camera.");
-    }
-  }, [handleDecoded, stopScanner]);
+    return enqueueCameraOp(async () => {
+      const scanner = scannerRef.current;
+      const container = activeContainerRef.current ?? qrReaderRef.current;
+      const stream = activeStreamRef.current;
+      scannerRef.current = null;
+      activeContainerRef.current = null;
+      activeStreamRef.current = null;
+      await stopScannerInstance(scanner, container, stream);
+    });
+  }, [enqueueCameraOp]);
+
+  const startCamera = useCallback(() => {
+    const sessionId = ++cameraSessionRef.current;
+    return enqueueCameraOp(async () => {
+      if (sessionId !== cameraSessionRef.current) return;
+      setCameraError("");
+      const container = qrReaderRef.current;
+      if (!container) return;
+
+      let scanner: ScannerInstance | null = null;
+      try {
+        const prevScanner = scannerRef.current;
+        const prevContainer = activeContainerRef.current ?? container;
+        const prevStream = activeStreamRef.current;
+        scannerRef.current = null;
+        activeContainerRef.current = null;
+        activeStreamRef.current = null;
+        await stopScannerInstance(prevScanner, prevContainer, prevStream);
+
+        if (sessionId !== cameraSessionRef.current) return;
+
+        const { Html5Qrcode } = await import("html5-qrcode");
+        if (sessionId !== cameraSessionRef.current) return;
+
+        if (!camerasRef.current.length) camerasRef.current = await Html5Qrcode.getCameras();
+        if (sessionId !== cameraSessionRef.current) return;
+        if (!camerasRef.current.length) throw new Error("No camera found on this device.");
+
+        if (!cameraInitializedRef.current) {
+          const preferredIndex = camerasRef.current.findIndex((camera) => /back|rear|environment/i.test(camera.label));
+          cameraIndexRef.current = preferredIndex >= 0 ? preferredIndex : 0;
+          cameraInitializedRef.current = true;
+        }
+
+        if (!container.isConnected) return;
+
+        const instance = new Html5Qrcode(container.id);
+        scanner = instance;
+        const selectedCamera = camerasRef.current[cameraIndexRef.current % camerasRef.current.length];
+        await instance.start(
+          selectedCamera.id,
+          { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 },
+          (decodedText) => {
+            void handleDecodedRef.current(decodedText);
+          },
+          () => undefined
+        );
+
+        const video = container.querySelector<HTMLVideoElement>("video");
+        const stream = video?.srcObject instanceof MediaStream ? video.srcObject : null;
+
+        if (sessionId !== cameraSessionRef.current || !container.isConnected) {
+          await stopScannerInstance(instance, container, stream);
+          return;
+        }
+
+        scannerRef.current = instance;
+        activeContainerRef.current = container;
+        activeStreamRef.current = stream;
+        setCameraStatus("Camera active — point at a QR code");
+      } catch (error) {
+        if (scanner) {
+          await stopScannerInstance(scanner, container, null);
+        }
+        if (sessionId === cameraSessionRef.current) {
+          setCameraStatus("Camera stopped");
+          setCameraError(error instanceof Error ? error.message : "Unable to access the camera.");
+        }
+      }
+    });
+  }, [enqueueCameraOp]);
 
   useEffect(() => {
     if (!isScannerRoute || manualMode) {
       void stopScanner();
-      window.setTimeout(() => setCameraStatus("Camera stopped"), 0);
-      return;
+      const timer = window.setTimeout(() => setCameraStatus("Camera stopped"), 0);
+      return () => {
+        window.clearTimeout(timer);
+      };
     }
-    const timer = window.setTimeout(() => void startCamera(), 0);
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState !== "hidden") {
+        void startCamera();
+      }
+    }, 0);
     return () => {
       window.clearTimeout(timer);
       void stopScanner();
@@ -259,7 +411,7 @@ export default function ScanPage() {
   }
 
   async function toggleTorch() {
-    const video = document.querySelector<HTMLVideoElement>("#qr-reader video");
+    const video = qrReaderRef.current?.querySelector<HTMLVideoElement>("video");
     const track = video?.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : undefined;
     if (!track) {
       setCameraError("Torch controls are not available on this camera.");
@@ -275,67 +427,12 @@ export default function ScanPage() {
     }
   }
 
-  const changeStatus = useCallback(async (attendee: Attendee, status: string) => {
-    if (checkingInRef.current) return;
-    setCheckingIn(true);
-    setMessage("");
-    const supabase = createClient();
-    const desk = getAssignedDesk(attendee, desks);
-    const update: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
-
-    if (status === "checked_in") {
-      update.checked_in_at = attendee.checked_in_at ?? new Date().toISOString();
-      if (desk) update.assigned_desk = desk.desk_id;
-    }
-    if (status === "completed") {
-      update.checked_in_at = attendee.checked_in_at ?? new Date().toISOString();
-      update.completed_at = new Date().toISOString();
-      update.id_collected = true;
-      update.swag_collected = true;
-      if (desk) update.assigned_desk = desk.desk_id;
-    }
-    if (status === "not_arrived") {
-      update.checked_in_at = null;
-      update.completed_at = null;
-      update.id_collected = false;
-      update.swag_collected = false;
-    }
-
-    const { error } = await supabase.from("attendees").update(update).eq("ticket_id", attendee.ticket_id);
-    if (error) {
-      setMessage(error.message);
-      setCheckingIn(false);
-      return;
-    }
-
-    const { data: { user } } = await supabase.auth.getUser();
-    await supabase.from("activity_log").insert({
-      ticket_id: attendee.ticket_id,
-      staff_id: user?.id ?? null,
-      action: `status_${status}`,
-      details: { status, source: "scan_manual" },
-    });
-
-    const updated: Attendee = {
-      ...attendee,
-      status,
-      checked_in_at: typeof update.checked_in_at === "string" ? update.checked_in_at : attendee.checked_in_at,
-      assigned_desk: typeof update.assigned_desk === "number" ? update.assigned_desk : attendee.assigned_desk,
-      id_collected: typeof update.id_collected === "boolean" ? update.id_collected : attendee.id_collected,
-      swag_collected: typeof update.swag_collected === "boolean" ? update.swag_collected : attendee.swag_collected,
-    };
-    setSelected(updated);
-    setAttendees((current) => current.map((row) => row.ticket_id === attendee.ticket_id ? updated : row));
-    setMessage(`Status changed to ${status.replace("_", " ")}.`);
-    setCheckingIn(false);
-  }, [desks, getAssignedDesk]);
-
   const selectedDesk = selected ? getAssignedDesk(selected, desks) : undefined;
 
   return <AppShell><div className="scan-layout">
     {!manualMode ? <section className="camera-panel">
       <div className="camera">
-        <div id="qr-reader" className="qr-reader" />
+        <div id="qr-reader" ref={qrReaderRef} className="qr-reader" />
         <div className="scan-guide"><i className="corner a"/><i className="corner b"/><i className="corner c"/><i className="corner d"/></div>
         <div className="camera-label">{cameraStatus}</div>
         {cameraError ? <div className="camera-error">{cameraError}</div> : null}
@@ -347,22 +444,41 @@ export default function ScanPage() {
     </section> : null}
 
     <aside className="scan-side" style={manualMode ? { gridColumn: "1 / -1" } : undefined}>
-      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
+      <div className="scan-side-hero">
+        <div>
+          <div className="dash-brand-pills" aria-hidden="true" style={{ marginBottom: 6 }}>
+            <span style={{ background: "var(--blue)" }} />
+            <span style={{ background: "var(--red)" }} />
+            <span style={{ background: "var(--yellow)" }} />
+            <span style={{ background: "var(--green)" }} />
+          </div>
+          <p className="eyebrow" style={{ margin: 0 }}>Check-in station · #GDGCloudToronto</p>
+        </div>
         <button className={`button ${manualMode ? "primary" : ""}`} type="button" onClick={() => setManualMode((current) => !current)}>
           <Search size={18}/>{manualMode ? "Back to QR scanner" : "Manual search"}
         </button>
       </div>
 
-      {selected ? <div className="attendee-row" style={{ background: selected.status === "completed" ? "var(--pastel-green)" : "var(--pastel-yellow)", padding: 16, marginBottom: 16 }}>
-        <div>
-          <CheckCircle2 size={22}/>
-          <strong style={{ fontSize: 18, marginTop: 6 }}>{selected.name}</strong>
-          <small>#{selected.ticket_id} · {selected.ticket_type ?? "Attendee"} · {selected.status === "completed" ? "Collected" : selected.status === "checked_in" ? "On the way" : "Check-In required"}</small>
-          {selectedDesk ? <div style={{ marginTop: 12, borderTop: "1px solid rgba(0,0,0,.12)", paddingTop: 10 }}>
-            <small>GO TO THIS DESK TO COLLECT ID &amp; SWAG</small>
-            <strong style={{ fontSize: 22 }}>{selectedDesk.name}</strong>
-          </div> : null}
+      {selected ? <div
+        className="scan-result-card"
+        style={{
+          background: selected.status === "completed" ? "var(--pastel-green)" : selected.status === "checked_in" ? "var(--pastel-yellow)" : "var(--pastel-blue)",
+          borderColor: selected.status === "completed" ? "var(--green)" : selected.status === "checked_in" ? "var(--yellow)" : "var(--blue)",
+        }}
+      >
+        <div className="scan-result-top">
+          <span className="status-pill" style={{ background: "white" }}>
+            <CheckCircle2 size={14} style={{ marginRight: 5 }} />
+            {selected.status === "completed" ? "Collected" : selected.status === "checked_in" ? "On the way" : "Ready to check in"}
+          </span>
+          <span className="type-pill">{selected.ticket_type ?? "Attendee"}</span>
         </div>
+        <strong className="scan-result-name">{selected.name}</strong>
+        <small className="scan-result-meta">#{selected.ticket_id}{selected.email ? ` · ${selected.email}` : ""}</small>
+        {selectedDesk ? <div className="scan-desk-callout">
+          <small>GO TO THIS DESK TO COLLECT ID &amp; SWAG</small>
+          <strong>{selectedDesk.name}</strong>
+        </div> : null}
       </div> : null}
 
       {message ? <div className="camera-error" style={{ position: "static", marginBottom: 12 }}>{message}</div> : null}
@@ -371,30 +487,24 @@ export default function ScanPage() {
         <UserCheck size={18}/>{checkingIn ? "Checking in…" : "Check in attendee"}
       </button> : null}
 
-      {selected ? <div className="toggle-card" style={{ marginBottom: 12 }}>
-        <div><strong>Attendee status</strong><br/><small>Change the registration status</small></div>
-        <select
-          className="desk-config-select"
-          value={selected.status}
-          disabled={checkingIn}
-          onChange={(event) => void changeStatus(selected, event.target.value)}
-          aria-label="Change attendee status"
-        >
-          <option value="not_arrived">Not arrived</option>
-          <option value="checked_in">Checked in</option>
-          <option value="completed">Completed</option>
-          <option value="cancelled">Cancelled</option>
-          <option value="blocked">Blocked</option>
-        </select>
-      </div> : null}
+      {selected ? <button className="button" style={{ width: "100%", marginBottom: 12 }} type="button" onClick={prepareForNextScan}>
+        {manualMode ? "Clear selected attendee" : "Scan next attendee"}
+      </button> : null}
 
-      <div className="search-box"><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or ticket ID (Enter to open)"/></div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+        <div className="search-box" style={{ marginBottom: 0, flex: 1 }}><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or ticket ID (Enter to open)"/></div>
+        <button className="button" type="button" onClick={clearSearchState} disabled={!search.trim() && attendees.length === 0 && !selected && !message}>Clear</button>
+      </div>
       <div className="recent-title"><h3>Search results</h3><span className="status-pill">{searching ? "Searching" : `${attendees.length} found`}</span></div>
       <div className="recent-list">
         {attendees.map((attendee) => {
           const desk = getAssignedDesk(attendee, desks);
-          return <button key={attendee.ticket_id} className="attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
-            <div><strong>{attendee.name}</strong><small>{attendee.email ?? attendee.company ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
+          const initials = attendee.name.trim().split(/\s+/).map((p) => p[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
+          return <button key={attendee.ticket_id} className="attendee-row scan-attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <div className="dash-avatar" style={{ background: "var(--pastel-blue)", borderColor: "var(--blue)" }}>{initials}</div>
+              <div><strong>{attendee.name}</strong><small>{attendee.email ?? attendee.company ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
+            </div>
             <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : attendee.status === "completed" ? "" : ""}`}>{attendee.status === "not_arrived" ? "Check-In" : attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status}</span>
           </button>;
         })}

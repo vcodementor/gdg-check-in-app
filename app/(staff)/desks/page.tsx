@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search, UserCheck } from "lucide-react";
+import { Building2, Clock, PackageCheck, Search, UserCheck } from "lucide-react";
 import { AppShell } from "../../../components/AppShell";
 import { createClient } from "@/utils/supabase/client";
 
@@ -21,6 +21,20 @@ type Attendee = {
   completed_at: string | null;
   phone: string | null;
 };
+
+function getTicketChipStyle(ticketType: string | null) {
+  const value = (ticketType ?? "").toLowerCase();
+  if (value.includes("vip") || value.includes("all")) {
+    return { background: "var(--pastel-green)", color: "var(--ink)" };
+  }
+  if (value.includes("speak")) {
+    return { background: "var(--pastel-red)", color: "var(--ink)" };
+  }
+  if (value.includes("staff") || value.includes("org")) {
+    return { background: "var(--pastel-yellow)", color: "var(--ink)" };
+  }
+  return { background: "var(--pastel-blue)", color: "var(--ink)" };
+}
 
 export default function DeskPage() {
   const [desks, setDesks] = useState<Desk[]>([]);
@@ -44,7 +58,12 @@ export default function DeskPage() {
     }
 
     const payload = await response.json() as { attendees?: Attendee[] };
-    setAttendees(payload.attendees ?? []);
+    const onTheWay = (payload.attendees ?? []).filter((attendee) => attendee.status === "checked_in");
+    setAttendees(onTheWay);
+    setSelected((current) => {
+      if (!current) return null;
+      return onTheWay.some((attendee) => attendee.ticket_id === current.ticket_id) ? current : null;
+    });
   }, []);
 
   const load = useCallback(async () => {
@@ -88,6 +107,18 @@ export default function DeskPage() {
     };
   }, [selectedDeskId, search, loadAttendees]);
 
+  useEffect(() => {
+    if (search.trim()) return;
+    setSelected(null);
+    setMessage("");
+  }, [search]);
+
+  useEffect(() => {
+    setSearch("");
+    setSelected(null);
+    setMessage("");
+  }, [selectedDeskId]);
+
   async function updateCollection(field: "id_collected" | "swag_collected", value: boolean) {
     if (!selected) return;
     setSaving(true);
@@ -122,63 +153,6 @@ export default function DeskPage() {
     setSaving(false);
   }
 
-  async function updateStatus(status: string) {
-    if (!selected) return;
-    setSaving(true);
-    setMessage("");
-    const supabase = createClient();
-
-    const update: Record<string, unknown> = {
-      status,
-      updated_at: new Date().toISOString(),
-    };
-
-    if (status === "not_arrived") {
-      update.checked_in_at = null;
-      update.completed_at = null;
-      update.id_collected = false;
-      update.swag_collected = false;
-    }
-    if (status === "checked_in") {
-      update.checked_in_at = selected.checked_in_at ?? new Date().toISOString();
-      update.completed_at = null;
-    }
-    if (status === "completed") {
-      update.checked_in_at = selected.checked_in_at ?? new Date().toISOString();
-      update.completed_at = selected.completed_at ?? new Date().toISOString();
-      update.id_collected = true;
-      update.swag_collected = true;
-    }
-
-    const { error } = await supabase.from("attendees").update(update).eq("ticket_id", selected.ticket_id);
-    if (error) {
-      setMessage(error.message);
-      setSaving(false);
-      return;
-    }
-
-    const { data: { user } } = await supabase.auth.getUser();
-    await supabase.from("activity_log").insert({
-      ticket_id: selected.ticket_id,
-      staff_id: user?.id ?? null,
-      action: `status_${status}`,
-      details: { status, desk_id: selectedDeskId },
-    });
-
-    const updated: Attendee = {
-      ...selected,
-      status,
-      checked_in_at: typeof update.checked_in_at === "string" ? update.checked_in_at : selected.checked_in_at,
-      completed_at: typeof update.completed_at === "string" ? update.completed_at : status === "checked_in" || status === "not_arrived" ? null : selected.completed_at,
-      id_collected: typeof update.id_collected === "boolean" ? update.id_collected : selected.id_collected,
-      swag_collected: typeof update.swag_collected === "boolean" ? update.swag_collected : selected.swag_collected,
-    };
-    setSelected(updated);
-    setAttendees((current) => current.map((attendee) => attendee.ticket_id === updated.ticket_id ? updated : attendee));
-    setMessage(`Status changed to ${status.replace("_", " ")}.`);
-    setSaving(false);
-  }
-
   const stats = useMemo(() => {
     const totalCheckIns = attendees.filter((attendee) => attendee.status === "checked_in" || attendee.status === "completed").length;
     const onTheWay = attendees.filter((attendee) => attendee.status === "checked_in").length;
@@ -191,18 +165,65 @@ export default function DeskPage() {
   return (
     <AppShell>
       <div className="desk-layout">
-        <div className="desk-header">
-          <div><p className="eyebrow">Your station</p><h1>{selectedDesk?.name ?? "Desk"}</h1></div>
-          <select className="desk-config-select" value={selectedDeskId ?? ""} onChange={(event) => setSelectedDeskId(Number(event.target.value))} aria-label="Select desk">
-            {desks.map((desk) => <option key={desk.desk_id} value={desk.desk_id}>{desk.name}</option>)}
-          </select>
-        </div>
+        <section className="dash-hero">
+          <div className="dash-hero-copy">
+            <div className="dash-brand-pills" aria-hidden="true">
+              <span style={{ background: "var(--blue)" }} />
+              <span style={{ background: "var(--red)" }} />
+              <span style={{ background: "var(--yellow)" }} />
+              <span style={{ background: "var(--green)" }} />
+            </div>
+            <p className="eyebrow">Your station · #GDGCloudToronto</p>
+            <h1>{selectedDesk?.name ?? "Desk"}</h1>
+            <p className="dash-hero-meta">
+              <span className="dash-live-badge">
+                <i />
+                Live queue
+              </span>
+              <span>{attendees.length} awaiting collection</span>
+            </p>
+          </div>
+          <div className="desk-config-row">
+            <label htmlFor="desk-selector"><strong>Desk</strong></label>
+            <select id="desk-selector" className="desk-config-select" value={selectedDeskId ?? ""} onChange={(event) => setSelectedDeskId(Number(event.target.value))} aria-label="Select desk">
+              {desks.map((desk) => <option key={desk.desk_id} value={desk.desk_id}>{desk.name}</option>)}
+            </select>
+          </div>
+        </section>
 
         <div className="stats-grid desk-stats-grid" style={{ marginBottom: 16 }}>
-          <div className="stat-card desk-stat-card"><small>Total Check-Ins</small><strong>{stats.totalCheckIns}</strong><em>{selectedDesk?.name ?? "Desk"}</em></div>
-          <div className="stat-card desk-stat-card"><small>On the way</small><strong>{stats.onTheWay}</strong><em>Awaiting collection</em></div>
-          <div className="stat-card desk-stat-card"><small>Collected</small><strong>{stats.collected}</strong><em>Completed handover</em></div>
-          <div className="stat-card desk-stat-card"><small>Desk Number</small><strong>{selectedDeskId ?? "-"}</strong><em>{selectedDesk?.name ?? "Desk"}</em></div>
+          <div className="stat-card desk-stat-card">
+            <div className="stat-card-head">
+              <small>Total Check-Ins</small>
+              <span className="stat-icon" style={{ background: "white", color: "var(--blue)" }}><UserCheck size={16} /></span>
+            </div>
+            <strong>{stats.totalCheckIns}</strong>
+            <em>{selectedDesk?.name ?? "Desk"}</em>
+          </div>
+          <div className="stat-card desk-stat-card">
+            <div className="stat-card-head">
+              <small>On the way</small>
+              <span className="stat-icon" style={{ background: "white", color: "var(--green)" }}><Clock size={16} /></span>
+            </div>
+            <strong>{stats.onTheWay}</strong>
+            <em>Awaiting collection</em>
+          </div>
+          <div className="stat-card desk-stat-card">
+            <div className="stat-card-head">
+              <small>Collected</small>
+              <span className="stat-icon" style={{ background: "white", color: "var(--yellow)" }}><PackageCheck size={16} /></span>
+            </div>
+            <strong>{stats.collected}</strong>
+            <em>Completed handover</em>
+          </div>
+          <div className="stat-card desk-stat-card">
+            <div className="stat-card-head">
+              <small>Desk Number</small>
+              <span className="stat-icon" style={{ background: "white", color: "var(--red)" }}><Building2 size={16} /></span>
+            </div>
+            <strong>{selectedDeskId ?? "-"}</strong>
+            <em>{selectedDesk?.name ?? "Desk"}</em>
+          </div>
         </div>
 
         <div className="queue-grid">
@@ -213,27 +234,50 @@ export default function DeskPage() {
             <section className="panel" style={{ padding: 0 }}>
               <div className="panel-head" style={{ padding: "14px 16px 0" }}><h2>Desk attendees</h2><small>{attendees.length} records</small></div>
               <div className="desk-cards-wrap">
-                {attendees.map((attendee) => (
-                  <article key={attendee.ticket_id} className="desk-attendee-card">
-                    <div className="desk-attendee-top">
-                      <div>
-                        <strong>{attendee.name}</strong>
-                        <small>{attendee.ticket_type ?? "Attendee"}</small>
+                {attendees.map((attendee) => {
+                  const isSelected = selected?.ticket_id === attendee.ticket_id;
+                  const initials = attendee.name.trim().split(/\s+/).map((p) => p[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
+                  return (
+                    <article
+                      key={attendee.ticket_id}
+                      className={`desk-attendee-card ${isSelected ? "selected" : ""}`}
+                    >
+                      <div className="desk-attendee-top">
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <div className="dash-avatar" style={{ background: isSelected ? "white" : "var(--pastel-blue)", borderColor: "var(--blue)" }}>
+                            {initials}
+                          </div>
+                          <div>
+                            <strong>{attendee.name}</strong>
+                            <small>#{attendee.ticket_id}</small>
+                          </div>
+                        </div>
+                        <div className="desk-card-badges">
+                          <span className="desk-mini-chip" style={getTicketChipStyle(attendee.ticket_type)}>
+                            {attendee.ticket_type ?? "Attendee"}
+                          </span>
+                          <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : ""}`}>
+                            {attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status.replace("_", " ")}
+                          </span>
+                        </div>
                       </div>
-                      <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : ""}`}>
-                        {attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status.replace("_", " ")}
-                      </span>
-                    </div>
-                    <div className="desk-attendee-meta">
-                      <p><small>Ticket</small><span>#{attendee.ticket_id}</span></p>
-                      <p><small>Contact</small><span>{attendee.email ?? attendee.phone ?? "-"}</span></p>
-                      <p><small>Checked in</small><span>{attendee.checked_in_at ? new Date(attendee.checked_in_at).toLocaleTimeString() : "-"}</span></p>
-                    </div>
-                    <button className="button" style={{ height: 36, padding: "0 12px" }} onClick={() => { setSelected(attendee); setMessage(""); }}>
-                      Open details
-                    </button>
-                  </article>
-                ))}
+                      <div className="desk-handover-chips">
+                        <span className={`desk-mini-chip ${attendee.id_collected ? "done" : ""}`}>
+                          ID {attendee.id_collected ? "✓" : "○"}
+                        </span>
+                        <span className={`desk-mini-chip ${attendee.swag_collected ? "done" : ""}`}>
+                          Swag {attendee.swag_collected ? "✓" : "○"}
+                        </span>
+                        <span className="desk-mini-chip">
+                          {attendee.checked_in_at ? new Date(attendee.checked_in_at).toLocaleTimeString() : "-"}
+                        </span>
+                      </div>
+                      <button className="button" style={{ height: 36, padding: "0 12px" }} onClick={() => { setSelected(attendee); setMessage(""); }}>
+                        {isSelected ? "Viewing details" : "Open details"}
+                      </button>
+                    </article>
+                  );
+                })}
               </div>
               {!attendees.length ? <div className="attendee-row" style={{ margin: 12 }}><div><strong>No attendees found</strong><small>Try another search or wait for new check-ins.</small></div></div> : null}
             </section>
@@ -242,25 +286,22 @@ export default function DeskPage() {
           <aside className="detail-panel">
             {selected ? (
               <>
-                <p className="eyebrow">Selected attendee</p><h2>{selected.name}</h2>
-                <p><small>{selected.email ?? "No email"}</small></p>
-                <p><span className="type-pill">{selected.ticket_type ?? "Attendee"}</span></p>
+                <div className="desk-selected-hero">
+                  <div className="desk-detail-head">
+                    <p className="eyebrow" style={{ margin: 0 }}>Selected attendee</p>
+                    <span className="type-pill" style={getTicketChipStyle(selected.ticket_type)}>
+                      {selected.ticket_type ?? "Attendee"}
+                    </span>
+                  </div>
+                  <h2 style={{ margin: "8px 0 2px" }}>{selected.name}</h2>
+                  <p style={{ margin: 0 }}><small>{selected.email ?? "No email"} · #{selected.ticket_id}</small></p>
+                </div>
                 <div className="toggle-card" style={{ background: "var(--pastel-blue)" }}>
-                  <div><strong>Collection desk</strong><br/><small>{desks.find((desk) => desk.desk_id === selected.assigned_desk)?.name ?? selectedDesk?.name ?? "Help Desk"}</small></div>
+                  <div><strong>Status</strong><br/></div>
                   <span className="status-pill">{selected.status === "completed" ? "Collected" : "On the way"}</span>
                 </div>
-                <div className="toggle-card">
-                  <div><strong>Status</strong><br/><small>Control attendee progress</small></div>
-                  <select className="desk-config-select" value={selected.status} disabled={saving} onChange={(event) => void updateStatus(event.target.value)} aria-label="Change attendee status">
-                    <option value="not_arrived">Not arrived</option>
-                    <option value="checked_in">Checked in (On the way)</option>
-                    <option value="completed">Completed (Collected)</option>
-                    <option value="cancelled">Cancelled</option>
-                    <option value="blocked">Blocked</option>
-                  </select>
-                </div>
-                <div className="toggle-card"><div><strong>ID collected</strong><br/><small>Government ID / badge</small></div><button onClick={() => void updateCollection("id_collected", !selected.id_collected)} className={`toggle ${selected.id_collected ? "on" : ""}`} aria-label="Toggle ID collected"><i/></button></div>
-                <div className="toggle-card"><div><strong>Swag collected</strong><br/><small>{selected.swag_size ? `T-shirt: ${selected.swag_size}` : "Event swag"}</small></div><button onClick={() => void updateCollection("swag_collected", !selected.swag_collected)} className={`toggle ${selected.swag_collected ? "on" : ""}`} aria-label="Toggle swag collected"><i/></button></div>
+                <div className="toggle-card"><div><strong>Badge ID collected</strong><br/></div><button onClick={() => void updateCollection("id_collected", !selected.id_collected)} className={`toggle ${selected.id_collected ? "on" : ""}`} aria-label="Toggle ID collected"><i/></button></div>
+                <div className="toggle-card"><div><strong>Swag collected</strong><br/></div><button onClick={() => void updateCollection("swag_collected", !selected.swag_collected)} className={`toggle ${selected.swag_collected ? "on" : ""}`} aria-label="Toggle swag collected"><i/></button></div>
                 {message ? <p style={{ fontSize: 13, fontWeight: 700 }}>{message}</p> : null}
                 <button className="button primary" style={{ width: "100%" }} disabled={saving || !selected.id_collected || !selected.swag_collected}>
                   <UserCheck size={18}/>{selected.status === "completed" ? "Collected" : "Mark collected"}
