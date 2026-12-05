@@ -45,6 +45,8 @@ function stopMediaTracks(stream: MediaStream | null, container: HTMLElement | nu
 
   if (container) {
     for (const video of Array.from(container.querySelectorAll("video"))) {
+      video.onabort = null;
+      video.onerror = null;
       if (video.srcObject instanceof MediaStream) {
         for (const track of video.srcObject.getTracks()) {
           track.stop();
@@ -93,6 +95,7 @@ export default function ScanPage() {
   const [cameraStatus, setCameraStatus] = useState("Camera stopped");
   const [manualMode, setManualMode] = useState(false);
   const [message, setMessage] = useState("");
+  const [lastScannedCode, setLastScannedCode] = useState("");
   const qrReaderRef = useRef<HTMLDivElement | null>(null);
   const scannerRef = useRef<ScannerInstance | null>(null);
   const activeContainerRef = useRef<HTMLDivElement | null>(null);
@@ -110,6 +113,7 @@ export default function ScanPage() {
     setAttendees([]);
     setSelected(null);
     setMessage("");
+    setLastScannedCode("");
     setSearching(false);
   }, []);
 
@@ -175,42 +179,47 @@ export default function ScanPage() {
     const ticketValue = rawValue.trim();
     if (!ticketValue) return;
 
-    const response = await fetch(`/api/attendees/search?ticket_id=${encodeURIComponent(ticketValue)}&limit=1`, { cache: "no-store" });
-    if (!response.ok) {
-      setMessage("Could not read this ticket.");
-      return;
-    }
-
-    const payload = await response.json() as { attendees?: Attendee[] };
-    let attendee = payload.attendees?.[0] ?? null;
-
-    if (!attendee) {
-      // Fallback: search by query in case QR contains an Eventbrite barcode/email/partial ID.
-      const fallbackRes = await fetch(`/api/attendees/search?q=${encodeURIComponent(ticketValue)}&limit=1`, { cache: "no-store" });
-      if (fallbackRes.ok) {
-        const fallbackPayload = await fallbackRes.json() as { attendees?: Attendee[] };
-        attendee = fallbackPayload.attendees?.[0] ?? null;
+    try {
+      const response = await fetch(`/api/attendees/search?ticket_id=${encodeURIComponent(ticketValue)}&limit=1`, { cache: "no-store" });
+      if (!response.ok) {
+        setMessage("Could not read this ticket.");
+        window.setTimeout(() => {
+          if (lastScanRef.current === ticketValue) lastScanRef.current = "";
+        }, 1500);
+        return;
       }
-    }
 
-    if (!attendee) {
-      setSelected(null);
-      setMessage(`No attendee found for ID / order ${ticketValue}.`);
-      return;
-    }
+      const payload = await response.json() as { attendees?: Attendee[] };
+      const attendee = payload.attendees?.[0] ?? null;
 
-    setSelected(attendee);
-    const desk = getAssignedDesk(attendee, desks);
-    setMessage(attendee.status === "completed"
-      ? "Items collected — check-in complete."
-      : attendee.status === "checked_in"
-        ? desk ? `Checked in — go to Desk ${desk.desk_id} (${desk.name}).` : "Checked in."
-        : "Attendee found — review details and change status if needed.");
+      if (!attendee) {
+        setSelected(null);
+        setMessage(`No attendee found for ID / order ${ticketValue}.`);
+        window.setTimeout(() => {
+          if (lastScanRef.current === ticketValue) lastScanRef.current = "";
+        }, 1500);
+        return;
+      }
+
+      setSelected(attendee);
+      const desk = getAssignedDesk(attendee, desks);
+      setMessage(attendee.status === "completed"
+        ? "Items collected — check-in complete."
+        : attendee.status === "checked_in"
+          ? desk ? `Checked in — go to Desk ${desk.desk_id} (${desk.name}).` : "Checked in."
+          : "Attendee found — review details and change status if needed.");
+    } catch {
+      setMessage("Could not read this ticket.");
+      window.setTimeout(() => {
+        if (lastScanRef.current === ticketValue) lastScanRef.current = "";
+      }, 1500);
+    }
   }, [desks, getAssignedDesk]);
 
   const handleDecoded = useCallback(async (rawValue: string) => {
     if (!rawValue || rawValue === lastScanRef.current) return;
     lastScanRef.current = rawValue;
+    setLastScannedCode(rawValue);
     await findById(rawValue);
   }, [findById]);
 
@@ -337,11 +346,8 @@ export default function ScanPage() {
           selectedCamera.id,
           {
             fps: 15,
-            qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
-              const size = Math.max(180, Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72));
-              return { width: size, height: size };
-            },
-          },
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+          } as Parameters<typeof instance.start>[1],
           (decodedText) => {
             void handleDecodedRef.current(decodedText);
           },
@@ -372,8 +378,10 @@ export default function ScanPage() {
     });
   }, [enqueueCameraOp]);
 
+  const showCamera = !manualMode && !lastScannedCode;
+
   useEffect(() => {
-    if (!isScannerRoute || manualMode) {
+    if (!isScannerRoute || !showCamera) {
       void stopScanner();
       const timer = window.setTimeout(() => setCameraStatus("Camera stopped"), 0);
       return () => {
@@ -389,7 +397,7 @@ export default function ScanPage() {
       window.clearTimeout(timer);
       void stopScanner();
     };
-  }, [isScannerRoute, manualMode, startCamera, stopScanner]);
+  }, [isScannerRoute, showCamera, startCamera, stopScanner]);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -446,12 +454,14 @@ export default function ScanPage() {
   const selectedDesk = selected ? getAssignedDesk(selected, desks) : undefined;
 
   return <AppShell><div className="scan-layout">
-    {!manualMode ? <section className="camera-panel">
+    {showCamera ? <section className="camera-panel" style={!manualMode && !selected && !lastScannedCode && !message ? { gridColumn: "1 / -1", borderRight: 0, maxWidth: 720, width: "100%", margin: "0 auto" } : undefined}>
       <div className="scan-camera-header">
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="dash-live-badge"><i />Live Scanner</span>
-          <small style={{ color: "#666", fontWeight: 600 }}>Point camera at Eventbrite QR</small>
+          <small style={{ color: "#666", fontWeight: 600 }}>Point camera at QR Code</small>
         </div>
+        <button className="button" style={{ height: 38, padding: "0 14px", fontSize: 13 }} type="button" onClick={() => setManualMode(true)}>
+          <Search size={16}/>Manual search
+        </button>
       </div>
       <div className="camera">
         <div id="qr-reader" ref={qrReaderRef} className="qr-reader" />
@@ -469,17 +479,8 @@ export default function ScanPage() {
       </div>
     </section> : null}
 
-    <aside className="scan-side" style={manualMode ? { gridColumn: "1 / -1" } : undefined}>
-      <div className="scan-side-hero">
-        <div>
-          <div className="dash-brand-pills" aria-hidden="true" style={{ marginBottom: 6 }}>
-            <span style={{ background: "var(--blue)" }} />
-            <span style={{ background: "var(--red)" }} />
-            <span style={{ background: "var(--yellow)" }} />
-            <span style={{ background: "var(--green)" }} />
-          </div>
-          <p className="eyebrow" style={{ margin: 0 }}>Check-in station · #GDGCloudToronto</p>
-        </div>
+    {manualMode || selected || lastScannedCode || message ? <aside className="scan-side" style={!showCamera ? { gridColumn: "1 / -1" } : undefined}>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 12 }}>
         <button className={`button ${manualMode ? "primary" : ""}`} type="button" onClick={() => setManualMode((current) => !current)}>
           <Search size={18}/>{manualMode ? "Back to QR scanner" : "Manual search"}
         </button>
@@ -507,36 +508,42 @@ export default function ScanPage() {
         </div> : null}
       </div> : null}
 
+      {lastScannedCode ? <div className="desk-mini-chip" style={{ marginBottom: 10, display: "inline-block", background: "var(--pastel-blue)" }}>
+        Scanned QR: <strong>{lastScannedCode}</strong>
+      </div> : null}
+
       {message ? <div className="camera-error" style={{ position: "static", marginBottom: 12 }}>{message}</div> : null}
 
       {selected && selected.status !== "checked_in" && selected.status !== "completed" ? <button className="button primary" style={{ width: "100%", marginBottom: 12 }} disabled={checkingIn} onClick={() => void checkIn(selected, manualMode ? "manual" : "qr_camera")}>
         <UserCheck size={18}/>{checkingIn ? "Checking in…" : "Check in attendee"}
       </button> : null}
 
-      {selected ? <button className="button" style={{ width: "100%", marginBottom: 12 }} type="button" onClick={prepareForNextScan}>
-        {manualMode ? "Clear selected attendee" : "Scan next attendee"}
+      {selected || lastScannedCode ? <button className="button" style={{ width: "100%", marginBottom: 12 }} type="button" onClick={prepareForNextScan}>
+        {manualMode ? "Clear selected attendee" : "Scan new QR"}
       </button> : null}
 
-      <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
-        <div className="search-box" style={{ marginBottom: 0, flex: 1 }}><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or order ID (Enter to open)"/></div>
-        <button className="button" type="button" onClick={clearSearchState} disabled={!search.trim() && attendees.length === 0 && !selected && !message}>Clear</button>
-      </div>
-      <div className="recent-title"><h3>Search results</h3><span className="status-pill">{searching ? "Searching" : `${attendees.length} found`}</span></div>
-      <div className="recent-list">
-        {attendees.map((attendee) => {
-          const desk = getAssignedDesk(attendee, desks);
-          const initials = attendee.name.trim().split(/\s+/).map((p) => p[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
-          return <button key={attendee.id} className="attendee-row scan-attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <div className="dash-avatar" style={{ background: "var(--pastel-blue)", borderColor: "var(--blue)" }}>{initials}</div>
-              <div><strong>{attendee.name}</strong><small>{attendee.email ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
-            </div>
-            <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : attendee.status === "completed" ? "" : ""}`}>{attendee.status === "not_arrived" ? "Check-In" : attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status}</span>
-          </button>;
-        })}
-        {!search.trim() ? <div className="attendee-row"><div><strong>Start typing to search</strong><small>Results will appear after you enter a name, email, or ticket ID.</small></div></div> : null}
-        {Boolean(search.trim()) && !searching && attendees.length === 0 ? <div className="attendee-row"><div><strong>No attendees found</strong><small>Try another name, email or ticket ID.</small></div></div> : null}
-      </div>
-    </aside>
+      {manualMode ? <>
+        <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+          <div className="search-box" style={{ marginBottom: 0, flex: 1 }}><Search size={18}/><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && search.trim()) void findById(search); }} placeholder="Search name, email or order ID (Enter to open)"/></div>
+          <button className="button" type="button" onClick={clearSearchState} disabled={!search.trim() && attendees.length === 0 && !selected && !message}>Clear</button>
+        </div>
+        <div className="recent-title"><h3>Search results</h3><span className="status-pill">{searching ? "Searching" : `${attendees.length} found`}</span></div>
+        <div className="recent-list">
+          {attendees.map((attendee) => {
+            const desk = getAssignedDesk(attendee, desks);
+            const initials = attendee.name.trim().split(/\s+/).map((p) => p[0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
+            return <button key={attendee.id} className="attendee-row scan-attendee-row" onClick={() => { setSelected(attendee); setMessage(attendee.status === "checked_in" && desk ? `On the way — go to Desk ${desk.desk_id} (${desk.name}) to collect ID and swag.` : attendee.status === "completed" ? "Items collected — check-in complete." : ""); }} style={{ textAlign: "left", width: "100%" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="dash-avatar" style={{ background: "var(--pastel-blue)", borderColor: "var(--blue)" }}>{initials}</div>
+                <div><strong>{attendee.name}</strong><small>{attendee.email ?? "Attendee"} · #{attendee.ticket_id}</small>{desk ? <small style={{ display: "block" }}>Collection desk: {desk.name}</small> : null}</div>
+              </div>
+              <span className={`status-pill ${attendee.status === "not_arrived" ? "grey" : attendee.status === "checked_in" ? "yellow" : attendee.status === "completed" ? "" : ""}`}>{attendee.status === "not_arrived" ? "Check-In" : attendee.status === "checked_in" ? "On the way" : attendee.status === "completed" ? "Collected" : attendee.status}</span>
+            </button>;
+          })}
+          {!search.trim() ? <div className="attendee-row"><div><strong>Start typing to search</strong><small>Results will appear after you enter a name, email, or ticket ID.</small></div></div> : null}
+          {Boolean(search.trim()) && !searching && attendees.length === 0 ? <div className="attendee-row"><div><strong>No attendees found</strong><small>Try another name, email or ticket ID.</small></div></div> : null}
+        </div>
+      </> : null}
+    </aside> : null}
   </div></AppShell>;
 }

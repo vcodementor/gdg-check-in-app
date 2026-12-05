@@ -61,9 +61,10 @@ export async function GET(request: Request) {
       .limit(limit);
 
     if (ticketParam) {
-      const isNumericId = /^\d+$/.test(ticketId);
-      if (isNumericId) {
-        query = query.or(`order_id.eq.${ticketId},id.eq.${Number(ticketId)}`).order("updated_at", { ascending: false });
+      const numericId = Number(ticketId);
+      const isSafeNumericId = /^\d{1,15}$/.test(ticketId) && Number.isSafeInteger(numericId);
+      if (isSafeNumericId) {
+        query = query.or(`order_id.eq.${ticketId},id.eq.${numericId}`).order("updated_at", { ascending: false });
       } else {
         query = query.eq("order_id", ticketId).order("updated_at", { ascending: false });
       }
